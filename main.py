@@ -1,3 +1,5 @@
+import sys
+
 from src.manager import Manager
 from src.models import Parameters
 
@@ -63,11 +65,74 @@ def display_tenants(manager):
                 print(f"      • {format_currency(transfer.amount_pln):>15}  Date: {transfer.date}  Period: {month_year}")
 
 
+def display_monthly_settlement(manager, apartment_key: str, year: int, month: int):
+    """Display the settlement of one apartment for one month"""
+    if apartment_key not in manager.apartments:
+        print(f"Błąd: mieszkanie '{apartment_key}' nie istnieje.")
+        print(f"Dostępne mieszkania: {', '.join(manager.apartments)}")
+        return
+
+    apartment = manager.apartments[apartment_key]
+    settlement = manager.get_settlement(apartment_key, year, month)
+    tenants_settlements = manager.create_tenants_settlements(settlement)
+    debtors = manager.get_debtors(apartment_key, month, year)
+
+    print_section_header(f"ROZLICZENIE {month:02d}/{year}  -  {apartment.name} ({apartment_key})")
+
+    print_subsection_header("Rachunki")
+    bills = [bill for bill in manager.bills
+             if bill.apartment == apartment_key and bill.settlement_year == year and bill.settlement_month == month]
+    if bills:
+        for bill in bills:
+            print(f"      • {bill.type:<15} {format_currency(bill.amount_pln):>15}  Termin: {bill.date_due}")
+    else:
+        print("      (brak rachunków w tym miesiącu)")
+    print(f"      {'RAZEM':<17} {format_currency(settlement.total_due_pln):>15}")
+
+    print_subsection_header("Najemcy")
+    if not tenants_settlements:
+        print("      (brak najemców)")
+    for tenant_key, tenant in manager.tenants.items():
+        if tenant.apartment != apartment_key:
+            continue
+        share = next(ts.total_due_pln for ts in tenants_settlements if ts.tenant == tenant.name)
+        paid = sum(t.amount_pln for t in manager.transfers
+                   if t.tenant == tenant_key and t.settlement_year == year and t.settlement_month == month)
+        due = tenant.rent_pln + share
+        status = "DŁUŻNIK" if tenant.name in debtors else "OK"
+        print(f"\n      👤 {tenant.name}  [{status}]")
+        print(f"         Czynsz:            {format_currency(tenant.rent_pln):>15}")
+        print(f"         Udział w kosztach: {format_currency(share):>15}")
+        print(f"         Do zapłaty:        {format_currency(due):>15}")
+        print(f"         Wpłacono:          {format_currency(paid):>15}")
+        print(f"         Saldo:             {format_currency(paid - due):>15}")
+
+    print(f"\n{'=' * 70}\n")
+
+
 if __name__ == '__main__':
     parameters = Parameters()
     manager = Manager(parameters)
 
-    display_apartments(manager)
-    display_tenants(manager)
-    
-    print(f"\n{'=' * 70}\n")
+    # Użycie: python main.py <klucz_mieszkania> <rok> <miesiąc>
+    # Przykład: python main.py apart-polanka 2025 1
+    if len(sys.argv) == 4:
+        apartment_key = sys.argv[1]
+        try:
+            year = int(sys.argv[2])
+            month = int(sys.argv[3])
+        except ValueError:
+            print("Rok i miesiąc muszą być liczbami, np.: python main.py apart-polanka 2025 1")
+            sys.exit(1)
+        if not 1 <= month <= 12:
+            print("Miesiąc musi być z zakresu 1-12.")
+            sys.exit(1)
+        display_monthly_settlement(manager, apartment_key, year, month)
+    elif len(sys.argv) == 1:
+        display_apartments(manager)
+        display_tenants(manager)
+        print(f"\n{'=' * 70}\n")
+    else:
+        print("Użycie: python main.py <klucz_mieszkania> <rok> <miesiąc>")
+        print("Przykład: python main.py apart-polanka 2025 1")
+        sys.exit(1)
